@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Aplikasi Web GAS</title>
+  <meta name="theme-color" content="#2563eb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    /* Iframe full layar untuk Google Apps Script */
+    #app-frame {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: block;
+    }
+    /* Banner Install melayang di bawah layar */
+    #install-banner {
+      display: none;
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background-color: #1e293b;
+      color: #ffffff;
+      padding: 12px 18px;
+      border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+      z-index: 9999;
+      align-items: center;
+      gap: 12px;
+      width: 90%;
+      max-width: 400px;
+      justify-content: space-between;
+    }
+    #install-banner span {
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .btn-group {
+      display: flex;
+      gap: 8px;
+    }
+    #install-btn {
+      background-color: #2563eb;
+      color: white;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #close-btn {
+      background: transparent;
+      color: #94a3b8;
+      border: none;
+      font-size: 18px;
+      cursor: pointer;
+      padding: 0 4px;
+    }
+    /* Layar peringatan jika koneksi terputus */
+    #offline-screen {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: #f8fafc;
+      color: #1e293b;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      z-index: 10000;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Tampilan Utama Google Apps Script -->
+  <iframe 
+    id="app-frame" 
+    src="https://script.google.com/macros/s/AKfycbz5OvUaBud8Mqe7ETa9rbXyfsdzItvfLNepVfJqaawFOfMpw5_TuliC27_933o7hzKOdA/exec"
+    allow="geolocation; microphone; camera; clipboard-read; clipboard-write"
+    allowfullscreen>
+  </iframe>
+
+  <!-- Notifikasi Install PWA -->
+  <div id="install-banner">
+    <span>Install aplikasi ke layar utama?</span>
+    <div class="btn-group">
+      <button id="install-btn">Install</button>
+      <button id="close-btn">&times;</button>
+    </div>
+  </div>
+
+  <!-- Tampilan Saat Offline -->
+  <div id="offline-screen">
+    <h2>Koneksi Terputus 📡</h2>
+    <p style="margin-top: 8px; color: #64748b;">Aplikasi ini membutuhkan koneksi internet untuk memuat data dari Google Apps Script.</p>
+  </div>
+
+  <script>
+    // 1. Ikon Aplikasi Bawaan (SVG Data URI)
+    const iconSvg = `data:image/svg+xml;utf8,` + encodeURIComponent(`
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+        <rect width="512" height="512" rx="110" fill="#2563eb"/>
+        <path d="M160 256l64 64 128-128" stroke="white" stroke-width="48" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    `);
+
+    // 2. Menyuntikkan Web App Manifest secara dinamis
+    const manifest = {
+      name: "Aplikasi Web GAS",
+      short_name: "Aplikasi",
+      start_url: location.href,
+      display: "standalone",
+      background_color: "#f8fafc",
+      theme_color: "#2563eb",
+      orientation: "portrait",
+      icons: [
+        { src: iconSvg, sizes: "192x192", type: "image/svg+xml", purpose: "any maskable" },
+        { src: iconSvg, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }
+      ]
+    };
+
+    const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+    const manifestLink = document.createElement('link');
+    manifestLink.rel = 'manifest';
+    manifestLink.href = URL.createObjectURL(manifestBlob);
+    document.head.appendChild(manifestLink);
+
+    // 3. Mendaftarkan Service Worker (Syarat wajib agar browser memunculkan opsi Install PWA)
+    const swCode = `
+      const CACHE_NAME = 'gas-pwa-wrapper-v1';
+      self.addEventListener('install', (e) => {
+        e.waitUntil(
+          caches.open(CACHE_NAME).then((cache) => cache.addAll([location.href.split('#')[0]]))
+        );
+        self.skipWaiting();
+      });
+      self.addEventListener('fetch', (e) => {
+        e.respondWith(
+          caches.match(e.request).then((res) => res || fetch(e.request))
+        );
+      });
+    `;
+
+    if ('serviceWorker' in navigator) {
+      const swBlob = new Blob([swCode], { type: 'application/javascript' });
+      const swUrl = URL.createObjectURL(swBlob);
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register(swUrl).catch(() => {});
+      });
+    }
+
+    // 4. Mengatur Banner Install PWA
+    let deferredPrompt;
+    const installBanner = document.getElementById('install-banner');
+    const installBtn = document.getElementById('install-btn');
+    const closeBtn = document.getElementById('close-btn');
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      installBanner.style.display = 'flex';
+    });
+
+    installBtn.addEventListener('click', async () => {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        const { outcome } = await deferredPrompt.userChoice;
+        if (outcome === 'accepted') {
+          installBanner.style.display = 'none';
+        }
+        deferredPrompt = null;
+      }
+    });
+
+    closeBtn.addEventListener('click', () => {
+      installBanner.style.display = 'none';
+    });
+
+    // 5. Deteksi status koneksi internet
+    const offlineScreen = document.getElementById('offline-screen');
+    window.addEventListener('offline', () => offlineScreen.style.display = 'flex');
+    window.addEventListener('online', () => offlineScreen.style.display = 'none');
+  </script>
+</body>
+</html>
